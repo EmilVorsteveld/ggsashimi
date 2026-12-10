@@ -4,6 +4,14 @@
 
 Command-line tool for the visualization of splicing events across multiple samples
 
+> **About this fork.** This is a fork of [guigolab/ggsashimi](https://github.com/guigolab/ggsashimi) with a few bug fixes, on the branch `fix/eqx-shrink-ggplot2-layout`. Usage is unchanged. The main repository unfortunately seems to be unmaintained.
+>
+> - Reads with `=` (sequence match) and `X` (sequence mismatch) in the CIGAR string are counted like `M`. They were skipped without a warning, so BAMs aligned with `--eqx` such as PacBio reads aligned with pbmm2 gave empty plots ([#71](https://github.com/guigolab/ggsashimi/issues/71)).
+> - `--shrink` no longer crashes with `RuntimeError: generator raised StopIteration` on Python ≥3.7.
+> - The panels now line up with current ggplot2 versions, and the x-axis labels are no longer cut off.
+> - No `size`/`linewidth` deprecation warnings with ggplot2 3.4 and newer.
+> - With a single BAM file as input, only the `.bam` extension is removed from the sample name.
+
 **[Installation](#installation)**<br>
 &ensp; **[Dependencies](#dependencies)**<br>
 &ensp; **[Download docker image](#download-docker-image)**<br>

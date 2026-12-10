@@ -113,8 +113,8 @@ def parse_coordinates(c):
 
 def count_operator(CIGAR_op, CIGAR_len, pos, start, end, a, junctions):
 
-        # Match
-        if CIGAR_op == "M":
+        # Match (M), sequence match (=) or sequence mismatch (X)
+        if CIGAR_op in ("M", "=", "X"):
                 for i in range(pos, pos + CIGAR_len):
                         if i < start or i >= end:
                                 continue
@@ -180,13 +180,13 @@ def read_bam(f, c, s):
                 samflag, read_start, CIGAR = read.flag, read.reference_start+1, read.cigarstring
 
                 # Ignore reads with more exotic CIGAR operators
-                if any(map(lambda x: x in CIGAR, ["H", "P", "X", "="])):
+                if any(map(lambda x: x in CIGAR, ["H", "P"])):
                         continue
 
                 read_strand = ["+", "-"][flip_read(s, samflag) ^ bool(int(samflag) & 16)]
                 if s == "NONE": read_strand = "+"
 
-                CIGAR_lens = re.split("[MIDNS]", CIGAR)[:-1]
+                CIGAR_lens = re.split("[MIDNS=X]", CIGAR)[:-1]
                 CIGAR_ops = re.split("[0-9]+", CIGAR)[1:]
 
                 pos = read_start
@@ -206,7 +206,7 @@ def get_bam_path(index, path):
 
 def read_bam_input(f, overlay, color, label):
         if f.endswith(".bam"):
-                bn = f.strip().split("/")[-1].strip(".bam")
+                bn = os.path.basename(f.strip())[:-len(".bam")]
                 yield bn, f, None, None, bn
                 return
         with codecs.open(f, encoding='utf-8') as openf:
@@ -250,7 +250,10 @@ def prepare_for_R(a, junctions, c, m):
 def intersect_introns(data):
         data = sorted(data)
         it = iter(data)
-        a, b = next(it)
+        try:
+                a, b = next(it)
+        except StopIteration:
+                return
         for c, d in it:
                 if b > c:  # Use `if b > c` if you want (1,2), (2,3) not to be
                                 # treated as intersection.
@@ -457,11 +460,11 @@ def gtf_for_ggplot(annotation, start, end, arrow_bins):
 
         gtfp = ggplot()
         if (length(ann_list[['introns']]) > 0) {
-                gtfp = gtfp + geom_segment(data=ann_list[['introns']], aes(x=start, xend=end, y=tx, yend=tx), size=0.3)
+                gtfp = gtfp + do.call(geom_segment, c(list(data=ann_list[['introns']], mapping=aes(x=start, xend=end, y=tx, yend=tx)), lwd_arg(0.3)))
                 gtfp = gtfp + geom_segment(data=txarrows, aes(x=V1,xend=V2,y=tx,yend=tx), arrow=arrow(length=unit(0.02,"npc")))
         }
         if (length(ann_list[['exons']]) > 0) {
-                gtfp = gtfp + geom_segment(data=ann_list[['exons']], aes(x=start, xend=end, y=tx, yend=tx), size=5, alpha=1)
+                gtfp = gtfp + do.call(geom_segment, c(list(data=ann_list[['exons']], mapping=aes(x=start, xend=end, y=tx, yend=tx), alpha=1), lwd_arg(5)))
         }
         gtfp = gtfp + scale_y_discrete(expand=c(0,0.5))
         gtfp = gtfp + scale_x_continuous(expand=c(0,0.25))
@@ -481,6 +484,10 @@ def setup_R_script(h, w, b, label_dict):
         library(data.table)
         library(gtable)
 
+        # ggplot2 >= 3.4.0 sets the width of lines with linewidth instead of size
+        lwd_name = if (packageVersion("ggplot2") >= "3.4.0") "linewidth" else "size"
+        lwd_arg = function(x) setNames(list(x), lwd_name)
+
         scale_lwd = function(r) {
                 lmin = 0.1
                 lmax = 4
@@ -495,7 +502,7 @@ def setup_R_script(h, w, b, label_dict):
                 plot.margin = unit(c(15,15,15,15), "pt"),
                 panel.grid = element_blank(),
                 panel.border = element_blank(),
-                axis.line = element_line(size=0.5),
+                axis.line = do.call(element_line, lwd_arg(0.5)),
                 axis.title.x = element_blank(),
                 axis.title.y = element_text(angle=0, vjust=0.5)
         )
@@ -975,10 +982,13 @@ if __name__ == "__main__":
                         if (bam_index == 1) {
                                 maxWidth = gpGrob$widths[2+vs] + gpGrob$widths[3+vs];    # fix problems ggplot2 vs
                                 maxYtextWidth = gpGrob$widths[3+vs];                     # fix problems ggplot2 vs
-                                # Extract x axis grob (trim=F --> keep empty cells)
+                                # Extract x axis grob (trim=F --> keep empty cells); keep only the height of the axis row,
+                                # found by name, as the cell indices differ between ggplot2 versions
                                 xaxisGrob <- gtable_filter(gpGrob, "axis-b", trim=F)
-                                xaxisGrob$heights[8+vs] = gpGrob$heights[1]              # fix problems ggplot2 vs
-                                x.axis.height = gpGrob$heights[7+vs] + gpGrob$heights[1] # fix problems ggplot2 vs
+                                axis_row = gpGrob$layout$t[gpGrob$layout$name == "axis-b"]
+                                xaxisGrob$heights <- grid::unit(rep(0, length(xaxisGrob$heights)), "pt")
+                                xaxisGrob$heights[axis_row] <- grid::unit(1.5, "lines")
+                                x.axis.height = grid::unit(1.5, "lines")
                         }
 
 
@@ -1002,10 +1012,18 @@ if __name__ == "__main__":
                         density_grobs[['gtf']] = gtfGrob;
                 }
 
-                # Reassign grob widths to align the plots
+                # Reassign grob widths to align the plots: keep each grob's own columns and pad only the
+                # outer margins, so that all panels start and end at the same x. The panel column is found
+                # by name, as the cell indices differ between ggplot2 versions
+                panel_col = function(g) min(g$layout$l[grepl("^panel|^axis-b", g$layout$name)])
+                left_w = lapply(density_grobs, function(g) sum(g$widths[seq_len(panel_col(g) - 1)]))
+                right_w = lapply(density_grobs, function(g) sum(g$widths[(panel_col(g) + 1):length(g$widths)]))
+                max_left = do.call(grid::unit.pmax, left_w)
+                max_right = do.call(grid::unit.pmax, right_w)
                 for (id in names(density_grobs)) {
-                        density_grobs[[id]]$widths[1] <- density_grobs[[id]]$widths[1] + maxWidth - (density_grobs[[id]]$widths[2+vs] + maxYtextWidth); # fix problems ggplot2 vs
-                        density_grobs[[id]]$widths[3+vs] <- maxYtextWidth # fix problems ggplot2 vs
+                        n = length(density_grobs[[id]]$widths)
+                        density_grobs[[id]]$widths[1] <- density_grobs[[id]]$widths[1] + max_left - left_w[[id]]
+                        density_grobs[[id]]$widths[n] <- density_grobs[[id]]$widths[n] + max_right - right_w[[id]]
                 }
 
                 # Heights for density, x axis and annotation

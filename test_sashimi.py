@@ -50,6 +50,20 @@ def test_count_operator():
     assert all(p)
     assert j[(pos-2852,pos)] == 1
 
+def test_count_operator_eqx():
+    # = (sequence match) and X (sequence mismatch) count as aligned bases, like M
+    pos = 27037633
+    _, start, end = sp.parse_coordinates('chr10:27035000-27050000')
+    c = [0] * (end - start)
+    j = OrderedDict()
+    for op, n in [('=', 30), ('X', 1), ('=', 11)]:
+        new_pos = sp.count_operator(op, n, pos, start, end, c, j)
+        assert new_pos == pos + n
+        assert all(v == 1 for v in c[pos-start:pos-start+n])
+        pos = new_pos
+    assert sum(c) == 42
+    assert len(j) == 0
+
 def test_flip_read():
     assert sp.flip_read('NONE', 4) == 0
     assert sp.flip_read('SENSE', 4) == 0
@@ -102,3 +116,7 @@ def test_intersect_introns():
     i = list(sp.intersect_introns(data))
     assert len(i) == 2
     assert i == [(27040713, 27044584), (27044671, 27047991)]
+
+def test_intersect_introns_empty():
+    # no junctions in the region: an empty result instead of a RuntimeError (PEP 479)
+    assert list(sp.intersect_introns([])) == []
